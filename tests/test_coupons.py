@@ -34,6 +34,29 @@ def test_no_coupon_does_not_use_lookup_or_clock(invoice):
     assert result.total == calculate_invoice_total(invoice)
 
 
+@pytest.mark.parametrize("code", ["Summer-15", "  Summer-15  ", ""])
+def test_supplied_code_is_passed_unchanged_to_configured_lookup(invoice, code):
+    seen = []
+
+    def lookup(supplied_code):
+        seen.append(supplied_code)
+        return Coupon(CouponKind.FIXED, 5, EXPIRY) if supplied_code == code else None
+
+    result = calculate_invoice_pricing(
+        invoice, coupon_code=code, lookup_coupon=lookup, clock=lambda: ACTIVE_TIME
+    )
+
+    assert seen == [code]
+    assert result == InvoicePricing(total=82.50, coupon_discount=5.0)
+
+
+def test_supplied_code_requires_a_lookup(invoice):
+    with pytest.raises(ValueError, match="lookup_coupon is required") as caught:
+        calculate_invoice_pricing(invoice, coupon_code="SAVE", clock=lambda: ACTIVE_TIME)
+
+    assert not isinstance(caught.value, CouponError)
+
+
 @pytest.mark.parametrize(
     "quantity, unit_price, tax_rate, invalid_amount, legacy_check",
     [
@@ -88,29 +111,37 @@ def test_valid_coupon_applies_after_invoice_discount_and_before_tax(invoice, kin
 
 
 @pytest.mark.parametrize(
-    "catalog, now, error_code",
+    "catalog, now, error_code, wire_code",
     [
-        ({}, ACTIVE_TIME, CouponErrorCode.NOT_FOUND),
-        ({"SAVE": Coupon(CouponKind.FIXED, 5, EXPIRY)}, EXPIRY, CouponErrorCode.EXPIRED),
+        ({}, ACTIVE_TIME, CouponErrorCode.NOT_FOUND, "coupon_not_found"),
+        (
+            {"SAVE": Coupon(CouponKind.FIXED, 5, EXPIRY)},
+            EXPIRY,
+            CouponErrorCode.EXPIRED,
+            "coupon_expired",
+        ),
         (
             {"SAVE": Coupon(CouponKind.FIXED, 5, EXPIRY)},
             EXPIRY + timedelta(microseconds=1),
             CouponErrorCode.EXPIRED,
+            "coupon_expired",
         ),
         (
             {"SAVE": Coupon(CouponKind.FIXED, 5, EXPIRY, minimum_eligible_amount=80.01)},
             ACTIVE_TIME,
             CouponErrorCode.INELIGIBLE,
+            "coupon_ineligible",
         ),
     ],
 )
-def test_coupon_rejection_preserves_invoice(invoice, catalog, now, error_code):
+def test_coupon_rejection_preserves_invoice(invoice, catalog, now, error_code, wire_code):
     original = deepcopy(invoice)
     with pytest.raises(CouponError) as caught:
         calculate_invoice_pricing(
             invoice, coupon_code="SAVE", lookup_coupon=catalog.get, clock=lambda: now
         )
     assert caught.value.code is error_code
+    assert caught.value.code.value == wire_code
     assert invoice == original
     assert calculate_invoice_total(invoice) == 88.0
 
