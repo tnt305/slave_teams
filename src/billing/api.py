@@ -5,13 +5,14 @@ from __future__ import annotations
 from math import isfinite
 from typing import Any, Mapping
 
-from billing.api_contract import BillingCore, CouponFailure, CouponRejected
+from billing.api_contract import BillingCore
+from billing.coupons import CouponError, CouponErrorCode
 from billing.models import Invoice, LineItem
 
 _COUPON_MESSAGES = {
-    CouponFailure.NOT_FOUND: "Coupon not found.",
-    CouponFailure.EXPIRED: "Coupon has expired.",
-    CouponFailure.INELIGIBLE: "Invoice is not eligible for this coupon.",
+    CouponErrorCode.NOT_FOUND: "Coupon not found.",
+    CouponErrorCode.EXPIRED: "Coupon has expired.",
+    CouponErrorCode.INELIGIBLE: "Invoice is not eligible for this coupon.",
 }
 
 
@@ -50,13 +51,20 @@ def _parse_invoice(payload: Mapping[str, Any]) -> Invoice:
         unit_price = _money_number(item.get("unit_price"), f"{field}.unit_price")
         items.append(LineItem(name=name, quantity=quantity, unit_price=unit_price))
 
+    discount_percent = _money_number(
+        payload.get("discount_percent", 0.0), "discount_percent"
+    )
+    if not 0 <= discount_percent <= 100:
+        raise ValueError("discount_percent must be between 0 and 100.")
+    tax_rate = _money_number(payload.get("tax_rate", 0.0), "tax_rate")
+    if tax_rate < 0:
+        raise ValueError("tax_rate must be non-negative.")
+
     return Invoice(
         invoice_id=invoice_id,
         items=items,
-        discount_percent=_money_number(
-            payload.get("discount_percent", 0.0), "discount_percent"
-        ),
-        tax_rate=_money_number(payload.get("tax_rate", 0.0), "tax_rate"),
+        discount_percent=discount_percent,
+        tax_rate=tax_rate,
     )
 
 
@@ -78,10 +86,10 @@ def bill_invoice(payload: object, *, core: BillingCore) -> tuple[int, dict[str, 
 
     try:
         amounts = core(invoice, coupon_code=coupon_code)
-    except CouponRejected as exc:
-        return _error(422, exc.reason.value, _COUPON_MESSAGES[exc.reason])
+    except CouponError as exc:
+        return _error(422, exc.code.value, _COUPON_MESSAGES[exc.code])
 
     body = {"total": amounts.total}
     if coupon_code is not None:
-        body["discount_amount"] = amounts.discount_amount
+        body["discount_amount"] = amounts.coupon_discount
     return 200, body
