@@ -9,14 +9,15 @@ pip install -e ".[dev]"
 pytest
 ```
 
-## Proposed Billing Core coupon contract (KAN-4)
+## Billing Core coupon contract (KAN-4)
 
-**Approval blocker:** No existing coupon policy was found. The rules below
-are implemented but still need product confirmation on
-[PR #1](https://github.com/tnt305/slave_teams/pull/1) or
-[KAN-4](https://thiendc3005.atlassian.net/browse/KAN-4): offer types, who owns
-the catalog, and eligibility (including the minimum amount and expiry boundary).
-The Billing API owner also needs to sign off on the handoff below.
+**Merge blocker — Product approval pending.** No existing coupon policy was
+found. The implementation below is provisional until Product confirms the
+fixed-amount and percentage offer types, the caller-configured catalog as the
+configuration source, and invoice-wide eligibility (inclusive pre-tax minimum
+applied after the invoice discount, and exclusive expiry). Record explicit
+approval in [KAN-4](https://thiendc3005.atlassian.net/browse/KAN-4) or
+[PR #1](https://github.com/tnt305/slave_teams/pull/1) before merging.
 
 The Billing API can call `billing.calculate_invoice_pricing(invoice, *, coupon_code=None,
 lookup_coupon=None, clock=...)`. It returns an `InvoicePricing` with `total` (after tax)
@@ -44,19 +45,26 @@ No HTTP API or invoice model changes are required.
 - With a coupon code, non-finite tax rates, subtotals, or final totals raise
   `ValueError`, not `CouponError`. Calls without a coupon retain legacy behavior.
 
-### Proposed handoff to Billing API (KAN-5)
+### Billing API handoff (KAN-5)
 
-[KAN-5 / PR #2](https://github.com/tnt305/slave_teams/pull/2) currently tests a
-provisional interface. It is not interchangeable with the Core function; it
-expects `InvoiceAmounts.discount_amount` and `CouponRejected.reason`.
+[KAN-5 / PR #2](https://github.com/tnt305/slave_teams/pull/2) consumes
+`InvoicePricing` and `CouponError` directly as of `a7ed440`. The API binds the
+Core lookup to its configured catalog when wiring the adapter. The table below
+records the implemented interface.
 
-| Boundary | Proposed agreement |
+| Boundary | Implemented contract |
 | --- | --- |
 | Input and lookup | Pass the parsed `Invoice` and `coupon_code=None` when omitted, or the accepted code unchanged. API wiring binds `lookup_coupon` to the application-configured catalog (e.g. with `functools.partial`); it is required when a code is supplied and never called when omitted. Use the default UTC clock in production. |
 | Success | Use `InvoicePricing.total` as-is. On coupon requests use `InvoicePricing.coupon_discount` as the API's `discount_amount` (pre-tax, including zero); do not recalculate it. Omit `discount_amount` when there is no coupon. |
 | Coupon rejection | Handle `CouponError` before any `ValueError` handler, and map `exc.code.value` to the corresponding documented 422 code: `coupon_not_found`, `coupon_expired`, or `coupon_ineligible`. |
-| Other failures | KAN-5 owns request validation (including null and blank coupon fields). Missing lookup, invalid clock, and other non-coupon failures are not coupon rejections; do not map them to a coupon 422. |
+| Other failures | KAN-5 owns request validation (including null and blank coupon fields). Missing lookup, invalid clock, and other non-coupon failures are not coupon rejections; do not map them to a coupon 422. As of `aba3d23`, known amount overflows and non-finite response amounts map to `422 pricing_out_of_range`; unexpected Core failures propagate. |
 
-KAN-5 should consume these Core types directly or translate them at its adapter
-boundary. Verify the wiring with the real Core on KAN-5; KAN-4 does not change
-HTTP behavior.
+**Integration verified:** Six smoke cases passed against the real KAN-4 Core
+with both the `a7ed440` and `aba3d23` KAN-5 adapters: no coupon, valid coupon,
+unknown code, expiry at the exact boundary, ineligible invoice, and malformed
+coupon input. KAN-4 does not change HTTP behavior.
+
+**Billing API owner sign-off pending.** The working integration verifies
+compatibility, not owner agreement. The Billing API owner should confirm the
+inputs (including lookup wiring), outputs, and error mapping in KAN-4 or PR #1
+before merge.
