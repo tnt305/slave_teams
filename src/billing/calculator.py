@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from math import isfinite
 from typing import Optional
 
 from billing.coupons import (
@@ -44,9 +45,13 @@ def calculate_invoice_pricing(
     clock: Clock = _utc_now,
 ) -> InvoicePricing:
     """Price an invoice without mutating it, applying at most one coupon before tax."""
+    if coupon_code is not None and not isfinite(invoice.tax_rate):
+        raise ValueError("tax_rate must be finite when applying a coupon")
     if invoice.tax_rate < 0:
         raise ValueError("tax_rate must be non-negative")
     subtotal = calculate_subtotal(invoice.items)
+    if coupon_code is not None and not isfinite(subtotal):
+        raise ValueError("subtotal must be finite when applying a coupon")
     eligible = apply_discount(subtotal, invoice.discount_percent)
     taxable = eligible
 
@@ -71,8 +76,11 @@ def calculate_invoice_pricing(
             discount = min(eligible, round(coupon.value, 2))
             taxable = round(eligible - discount, 2)
 
+    total = round(taxable * (1.0 + invoice.tax_rate), 2)
+    if coupon_code is not None and not isfinite(total):
+        raise ValueError("total must be finite when applying a coupon")
     return InvoicePricing(
-        total=round(taxable * (1.0 + invoice.tax_rate), 2),
+        total=total,
         coupon_discount=round(eligible - taxable, 2) if coupon_code is not None else 0.0,
     )
 

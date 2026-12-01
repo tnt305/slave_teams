@@ -9,16 +9,19 @@ pip install -e ".[dev]"
 pytest
 ```
 
-## Billing Core coupon contract (KAN-4)
+## Proposed Billing Core coupon contract (KAN-4)
+
+**Approval pending:** The repository has no existing coupon rules or catalog and
+contains no record of agreement with Billing API. Before approving PR #1, record
+confirmation of the offer types, configuration source, and eligibility rules
+below, and Billing API's agreement to the inputs, outputs, and error handling,
+in KAN-4 or PR #1. This section describes the current implementation, not a sign-off.
 
 The Billing API can call `billing.calculate_invoice_pricing(invoice, *, coupon_code=None,
 lookup_coupon=None, clock=...)`. It returns an `InvoicePricing` with `total` (after tax)
 and `coupon_discount` (the amount deducted before tax). The existing
 `calculate_invoice_total(invoice)` still returns a float and never looks up a coupon.
 No HTTP API or invoice model changes are required.
-
-This repository has no existing coupon rules or catalog. The MVP uses these
-integration assumptions for review:
 
 - The caller injects `lookup_coupon(code)`, which receives the code verbatim and
   returns a `Coupon` from the caller's configuration or `None` if it is unknown.
@@ -37,3 +40,5 @@ integration assumptions for review:
 - `CouponError.code` distinguishes `coupon_not_found`, `coupon_expired`, and
   `coupon_ineligible`, in that validation order. Pricing does not mutate the
   invoice, whether it succeeds or rejects a coupon.
+- With a coupon code, non-finite tax rates, subtotals, or final totals raise
+  `ValueError`, not `CouponError`. Calls without a coupon retain legacy behavior.
