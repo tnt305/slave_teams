@@ -67,6 +67,7 @@ Errors use `{"error": {"code": "…", "message": "…"}}`.
 | Status | Code | Meaning |
 | --- | --- | --- |
 | 400 | `invalid_request` | Invalid invoice data or malformed coupon field; the core is not called. |
+| 422 | `pricing_out_of_range` | The invoice amounts exceed the supported numeric range, with or without a coupon. |
 | 422 | `coupon_not_found` | The code does not exist. |
 | 422 | `coupon_expired` | The code has expired. |
 | 422 | `coupon_ineligible` | The invoice does not qualify for the code. |
@@ -87,19 +88,23 @@ status, body = bill_invoice(payload, core=core)
 
 `catalog` is the caller's mapping from codes to `Coupon` objects. The API maps
 `InvoicePricing.coupon_discount` to the JSON field `discount_amount` and uses
-`CouponError.code` for business rejections. Other core failures propagate to
-the caller rather than being reported as invalid requests.
+`CouponError.code` for business rejections. Known non-finite pricing failures
+and non-finite response amounts are reported as `pricing_out_of_range`, not as
+successful JSON responses. Unexpected core failures propagate to the caller.
 
-## Billing Core coupon contract (KAN-4)
+## Proposed Billing Core coupon contract (KAN-4)
+
+**Approval pending:** The repository has no existing coupon rules or catalog and
+contains no record of agreement with Billing API. Before approving PR #1, record
+confirmation of the offer types, configuration source, and eligibility rules
+below, and Billing API's agreement to the inputs, outputs, and error handling,
+in KAN-4 or PR #1. This section describes the current implementation, not a sign-off.
 
 The Billing API can call `billing.calculate_invoice_pricing(invoice, *, coupon_code=None,
 lookup_coupon=None, clock=...)`. It returns an `InvoicePricing` with `total` (after tax)
 and `coupon_discount` (the amount deducted before tax). The existing
 `calculate_invoice_total(invoice)` still returns a float and never looks up a coupon.
 No HTTP API or invoice model changes are required.
-
-This repository has no existing coupon rules or catalog. The MVP uses these
-integration assumptions for review:
 
 - The caller injects `lookup_coupon(code)`, which receives the code verbatim and
   returns a `Coupon` from the caller's configuration or `None` if it is unknown.
@@ -118,3 +123,5 @@ integration assumptions for review:
 - `CouponError.code` distinguishes `coupon_not_found`, `coupon_expired`, and
   `coupon_ineligible`, in that validation order. Pricing does not mutate the
   invoice, whether it succeeds or rejects a coupon.
+- With a coupon code, non-finite tax rates, subtotals, or final totals raise
+  `ValueError`, not `CouponError`. Calls without a coupon retain legacy behavior.

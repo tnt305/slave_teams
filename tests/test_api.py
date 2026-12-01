@@ -138,22 +138,27 @@ def test_invoice_range_errors_are_invalid_requests(
     core.assert_not_called()
 
 
-def test_coupon_request_uses_kan4_pricing_and_errors(payload: dict) -> None:
+@pytest.fixture
+def kan4_core() -> BillingCore:
     catalog = {
         "Summer-15": Coupon(CouponKind.FIXED, 15, datetime(2027, 1, 1, tzinfo=timezone.utc))
     }
-    core = partial(
+    return partial(
         calculate_invoice_pricing,
         lookup_coupon=catalog.get,
         clock=lambda: datetime(2026, 12, 1, tzinfo=timezone.utc),
     )
 
-    assert bill_invoice(payload, core=core) == (200, {"total": 110.0})
-    assert bill_invoice({**payload, "coupon_code": "Summer-15"}, core=core) == (
+
+def test_coupon_request_uses_kan4_pricing_and_errors(
+    payload: dict, kan4_core: BillingCore
+) -> None:
+    assert bill_invoice(payload, core=kan4_core) == (200, {"total": 110.0})
+    assert bill_invoice({**payload, "coupon_code": "Summer-15"}, core=kan4_core) == (
         200,
         {"total": 93.5, "discount_amount": 15.0},
     )
-    assert bill_invoice({**payload, "coupon_code": "missing"}, core=core) == (
+    assert bill_invoice({**payload, "coupon_code": "missing"}, core=kan4_core) == (
         422,
         {"error": {"code": "coupon_not_found", "message": "Coupon not found."}},
     )
@@ -162,3 +167,64 @@ def test_coupon_request_uses_kan4_pricing_and_errors(payload: dict) -> None:
 def test_unrelated_core_validation_error_propagates(payload: dict) -> None:
     with pytest.raises(ValueError, match="lookup_coupon is required"):
         bill_invoice({**payload, "coupon_code": "Summer-15"}, core=calculate_invoice_pricing)
+
+
+@pytest.mark.parametrize("coupon_fields", [{}, {"coupon_code": "Summer-15"}])
+@pytest.mark.parametrize(
+    ("quantity", "tax_rate"), [(2, 0.1), (1, 1.0)]
+)
+def test_unrepresentable_real_core_pricing_is_a_json_error(
+    payload: dict,
+    kan4_core: BillingCore,
+    coupon_fields: dict,
+    quantity: int,
+    tax_rate: float,
+) -> None:
+    request = {
+        **payload,
+        **coupon_fields,
+        "items": [{"name": "Pro Plan", "quantity": quantity, "unit_price": 1e308}],
+        "tax_rate": tax_rate,
+    }
+
+    status, body = bill_invoice(request, core=kan4_core)
+
+    assert status == 422
+    assert json.loads(json.dumps(body, allow_nan=False)) == {
+        "error": {
+            "code": "pricing_out_of_range",
+            "message": "Invoice amounts exceed the supported numeric range.",
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "amounts",
+    [InvoicePricing(float("inf"), 12.34), InvoicePricing(79.87, float("nan"))],
+)
+def test_non_finite_core_response_is_not_serialized(
+    payload: dict, core: Mock, amounts: InvoicePricing
+) -> None:
+    core.return_value = amounts
+
+    status, body = bill_invoice({**payload, "coupon_code": "Summer-15"}, core=core)
+
+    assert status == 422
+    assert body["error"]["code"] == "pricing_out_of_range"
+
+
+def test_quantity_too_large_for_pricing_is_rejected_before_core(
+    payload: dict, core: Mock
+) -> None:
+    payload["items"][0]["quantity"] = 10**400
+
+    status, body = bill_invoice(payload, core=core)
+
+    assert status == 400
+    assert body == {
+        "error": {
+            "code": "invalid_request",
+            "message": "items[0].quantity must be a finite number.",
+        }
+    }
+    core.assert_not_called()

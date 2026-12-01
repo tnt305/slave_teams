@@ -16,8 +16,21 @@ _COUPON_MESSAGES = {
 }
 
 
+# KAN-4 currently reports these pricing failures as plain ValueErrors.
+_NON_FINITE_PRICING_ERRORS = frozenset({
+    "subtotal must be finite when applying a coupon",
+    "total must be finite when applying a coupon",
+})
+
+
 def _error(status: int, code: str, message: str) -> tuple[int, dict[str, Any]]:
     return status, {"error": {"code": code, "message": message}}
+
+
+def _pricing_out_of_range() -> tuple[int, dict[str, Any]]:
+    return _error(
+        422, "pricing_out_of_range", "Invoice amounts exceed the supported numeric range."
+    )
 
 
 def _money_number(value: object, field: str) -> float:
@@ -48,6 +61,8 @@ def _parse_invoice(payload: Mapping[str, Any]) -> Invoice:
         quantity = item.get("quantity")
         if not isinstance(name, str) or type(quantity) is not int:
             raise ValueError(f"{field} requires a string name and integer quantity.")
+        # Core multiplies the integer quantity by a float unit price.
+        _money_number(quantity, f"{field}.quantity")
         unit_price = _money_number(item.get("unit_price"), f"{field}.unit_price")
         items.append(LineItem(name=name, quantity=quantity, unit_price=unit_price))
 
@@ -88,8 +103,14 @@ def bill_invoice(payload: object, *, core: BillingCore) -> tuple[int, dict[str, 
         amounts = core(invoice, coupon_code=coupon_code)
     except CouponError as exc:
         return _error(422, exc.code.value, _COUPON_MESSAGES[exc.code])
+    except ValueError as exc:
+        if str(exc) in _NON_FINITE_PRICING_ERRORS:
+            return _pricing_out_of_range()
+        raise
 
     body = {"total": amounts.total}
     if coupon_code is not None:
         body["discount_amount"] = amounts.coupon_discount
+    if not all(isfinite(amount) for amount in body.values()):
+        return _pricing_out_of_range()
     return 200, body

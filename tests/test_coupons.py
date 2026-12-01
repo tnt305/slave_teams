@@ -1,5 +1,6 @@
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from math import isinf, isnan
 
 import pytest
 
@@ -31,6 +32,39 @@ def test_no_coupon_does_not_use_lookup_or_clock(invoice):
     result = calculate_invoice_pricing(invoice, lookup_coupon=unexpected_call, clock=unexpected_call)
     assert result == InvoicePricing(total=88.0, coupon_discount=0.0)
     assert result.total == calculate_invoice_total(invoice)
+
+
+@pytest.mark.parametrize(
+    "quantity, unit_price, tax_rate, invalid_amount, legacy_check",
+    [
+        (1, float("nan"), 0.1, "subtotal", isnan),
+        (1, float("inf"), 0.1, "subtotal", isinf),
+        (2, 1e308, 0.1, "subtotal", isinf),
+        (1, 100, float("nan"), "tax_rate", isnan),
+        (1, 100, float("inf"), "tax_rate", isinf),
+        (1, 1e308, 1.0, "total", isinf),
+    ],
+    ids=[
+        "nan-price", "infinite-price", "subtotal-overflow", "nan-tax", "infinite-tax",
+        "total-overflow",
+    ],
+)
+def test_coupon_rejects_non_finite_pricing(
+    quantity, unit_price, tax_rate, invalid_amount, legacy_check
+):
+    invoice = Invoice("INV-NON-FINITE", [LineItem("Plan", quantity, unit_price)], tax_rate=tax_rate)
+    catalog = {"SAVE": Coupon(CouponKind.FIXED, 5, EXPIRY)}
+
+    with pytest.raises(ValueError, match=rf"^{invalid_amount} must be finite") as caught:
+        calculate_invoice_pricing(
+            invoice, coupon_code="SAVE", lookup_coupon=catalog.get, clock=lambda: ACTIVE_TIME
+        )
+
+    assert not isinstance(caught.value, CouponError)
+    assert legacy_check(calculate_invoice_total(invoice))
+    legacy_pricing = calculate_invoice_pricing(invoice)
+    assert legacy_check(legacy_pricing.total)
+    assert legacy_pricing.coupon_discount == 0.0
 
 
 @pytest.mark.parametrize(
