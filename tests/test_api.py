@@ -169,6 +169,16 @@ def test_unrelated_core_validation_error_propagates(payload: dict) -> None:
         bill_invoice({**payload, "coupon_code": "Summer-15"}, core=calculate_invoice_pricing)
 
 
+def test_similar_core_value_error_is_not_mapped(payload: dict, core: Mock) -> None:
+    failure = ValueError("subtotal must be finite when applying a coupon (lookup)")
+    core.side_effect = failure
+
+    with pytest.raises(ValueError) as caught:
+        bill_invoice({**payload, "coupon_code": "Summer-15"}, core=core)
+
+    assert caught.value is failure
+
+
 @pytest.mark.parametrize("coupon_fields", [{}, {"coupon_code": "Summer-15"}])
 @pytest.mark.parametrize(
     ("quantity", "tax_rate"), [(2, 0.1), (1, 1.0)]

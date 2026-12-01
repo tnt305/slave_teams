@@ -92,6 +92,16 @@ status, body = bill_invoice(payload, core=core)
 and non-finite response amounts are reported as `pricing_out_of_range`, not as
 successful JSON responses. Unexpected core failures propagate to the caller.
 
+Until [KAN-4](https://thiendc3005.atlassian.net/browse/KAN-4) exposes a typed
+pricing exception or a stable error code, the adapter recognizes only these
+exact core `ValueError` messages:
+
+- `subtotal must be finite when applying a coupon`
+- `total must be finite when applying a coupon`
+
+Changing either message changes the API error mapping. Keep them stable until
+core and API migrate together; other core `ValueError`s are re-raised.
+
 ## Proposed Billing Core coupon contract (KAN-4)
 
 **Approval pending:** The repository has no existing coupon rules or catalog and

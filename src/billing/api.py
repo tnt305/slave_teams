@@ -16,7 +16,8 @@ _COUPON_MESSAGES = {
 }
 
 
-# KAN-4 currently reports these pricing failures as plain ValueErrors.
+# Temporary KAN-4 compatibility: match only these exact ValueError messages
+# until core provides a typed exception or stable error code (see README).
 _NON_FINITE_PRICING_ERRORS = frozenset({
     "subtotal must be finite when applying a coupon",
     "total must be finite when applying a coupon",
