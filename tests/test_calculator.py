@@ -1,6 +1,12 @@
 import pytest
 
-from billing import Invoice, LineItem, apply_discount, calculate_invoice_total, calculate_subtotal
+from billing import (
+    Invoice,
+    LineItem,
+    apply_discount,
+    calculate_invoice_total,
+    calculate_subtotal,
+)
 
 
 def test_calculate_subtotal_multiple_items() -> None:
