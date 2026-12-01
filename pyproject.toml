@@ -1,0 +1,13 @@
+[project]
+name = "billing-sample"
+version = "0.1.0"
+description = "Sample target repo for SDLC multi-agent testing"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
